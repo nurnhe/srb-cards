@@ -1,41 +1,52 @@
 // The Topics screen: pick an everyday theme (food, transport, at the
-// doctor...) and add its words with one tap each. Every word added here gets
-// the topic's tag, so it can be practised on its own from Practice.
-// The word lists themselves are in topics.js.
+// doctor...) and add its words with one tap each. A topic belongs to the
+// word, so when the words go to a study group, every member sees them under
+// the same topic. The word lists themselves are in topics.js.
 
 import React, { useState } from 'react';
-import { ArrowLeft, Check, Loader2, Plus, Tag, Play } from 'lucide-react';
+import { ArrowLeft, Check, Loader2, Plus, Play, FolderInput } from 'lucide-react';
 import { FONT_MONO, FONT_DISPLAY, FONT_BODY } from './theme';
-import { TOPICS, sortTopicWords, countTopicWords, findTagByName } from './topics';
-import { otherScript, partOfSpeechTagIds } from './logic';
+import { TOPICS, sortTopicWords, topicWords } from './topics';
+import { otherScript } from './logic';
+import { TagFilterPill } from './components/Pills';
 
 const CARD = { background: '#1B2440', border: '1px solid #2A3355' };
 
-// The person's own tags that aren't part-of-speech tags or one of the
-// built-in topics, shown as topics of their own (no suggestions, just their
-// words and a practice button).
-function ownTopics(tags, words) {
-  const posIds = partOfSpeechTagIds(tags);
-  return (tags || [])
-    .filter((t) => !posIds.has(t.id) && !TOPICS.some((topic) => findTagByName([t], topic.tag)))
-    .map((t) => ({ tag: t.name, title: t.name, icon: null, words: [] }))
-    .filter((topic) => countTopicWords(topic, words, tags) > 0);
-}
+// `place` is where words are added and counted: a group id, or 'mine' for
+// the person's own words only. With groups, the first group is the default,
+// since topics are meant to be shared.
+export function Topics({ words, groups, isNewUser, onAddWords, onAddToTopic, onPractice }) {
+  const [openId, setOpenId] = useState(null);
+  const [chosenPlace, setPlace] = useState(null);
+  const hasGroups = groups && groups.length > 0;
+  const place =
+    chosenPlace && (chosenPlace === 'mine' || groups.some((g) => g.id === chosenPlace))
+      ? chosenPlace
+      : hasGroups
+        ? groups[0].id
+        : 'mine';
+  const open = TOPICS.find((t) => t.id === openId);
 
-export function Topics({ words, tags, onAddWords, onTagWords, onPractice, isNewUser }) {
-  const [openTag, setOpenTag] = useState(null);
-  const own = ownTopics(tags, words);
-  const open = [...TOPICS, ...own].find((t) => t.tag === openTag);
+  const placeBar = hasGroups && (
+    <div className="flex flex-wrap items-center gap-1.5">
+      {groups.map((g) => (
+        <TagFilterPill key={g.id} active={place === g.id} label={g.name} onClick={() => setPlace(g.id)} />
+      ))}
+      <TagFilterPill active={place === 'mine'} label="Само моје" onClick={() => setPlace('mine')} />
+    </div>
+  );
 
   if (open) {
     return (
       <TopicView
         topic={open}
         words={words}
-        tags={tags}
-        onBack={() => setOpenTag(null)}
+        place={place}
+        placeBar={placeBar}
+        placeName={hasGroups && place !== 'mine' ? groups.find((g) => g.id === place)?.name : null}
+        onBack={() => setOpenId(null)}
         onAddWords={onAddWords}
-        onTagWords={onTagWords}
+        onAddToTopic={onAddToTopic}
         onPractice={onPractice}
       />
     );
@@ -51,57 +62,37 @@ export function Topics({ words, tags, onAddWords, onTagWords, onPractice, isNewU
           </p>
         </div>
       )}
+      {placeBar}
       <div className="grid grid-cols-2 gap-2">
-        {TOPICS.map((topic) => (
-          <TopicCard key={topic.tag} topic={topic} words={words} tags={tags} onOpen={() => setOpenTag(topic.tag)} />
-        ))}
+        {TOPICS.map((topic) => {
+          const have = topicWords(topic.id, words, place).length;
+          return (
+            <button
+              key={topic.id}
+              type="button"
+              onClick={() => setOpenId(topic.id)}
+              className="rounded-xl px-4 py-3 text-left flex flex-col gap-1"
+              style={CARD}
+            >
+              <span style={{ fontFamily: FONT_DISPLAY, color: '#F5F1E8', fontSize: '1rem' }}>
+                {topic.icon} {topic.title}
+              </span>
+              <span style={{ fontFamily: FONT_MONO, color: have ? '#D4A54A' : '#5C6690', fontSize: '0.72rem' }}>
+                {have} / {topic.words.length} речи
+              </span>
+            </button>
+          );
+        })}
       </div>
-      {own.length > 0 && (
-        <>
-          <p style={{ fontFamily: FONT_MONO, color: '#5C6690', fontSize: '0.72rem', letterSpacing: '0.08em', marginTop: 8 }}>
-            ВАШЕ ТЕМЕ
-          </p>
-          <div className="grid grid-cols-2 gap-2">
-            {own.map((topic) => (
-              <TopicCard key={topic.tag} topic={topic} words={words} tags={tags} onOpen={() => setOpenTag(topic.tag)} />
-            ))}
-          </div>
-        </>
-      )}
     </div>
   );
 }
 
-function TopicCard({ topic, words, tags, onOpen }) {
-  const have = countTopicWords(topic, words, tags);
-  const total = topic.words.length;
-  return (
-    <button
-      type="button"
-      onClick={onOpen}
-      className="rounded-xl px-4 py-3 text-left flex flex-col gap-1"
-      style={CARD}
-    >
-      <span style={{ fontFamily: FONT_DISPLAY, color: '#F5F1E8', fontSize: '1rem', overflowWrap: 'anywhere' }}>
-        {topic.icon ? `${topic.icon} ` : <Tag size={13} color="#8892AE" style={{ display: 'inline', marginRight: 6 }} />}
-        {topic.title}
-      </span>
-      <span style={{ fontFamily: FONT_MONO, color: have ? '#D4A54A' : '#5C6690', fontSize: '0.72rem' }}>
-        {total ? `${have} / ${total}` : `${have}`} речи
-      </span>
-    </button>
-  );
-}
-
-function TopicView({ topic, words, tags, onBack, onAddWords, onTagWords, onPractice }) {
+function TopicView({ topic, words, place, placeBar, placeName, onBack, onAddWords, onAddToTopic, onPractice }) {
   // sr of the entries being saved right now, so their buttons can spin.
   const [busy, setBusy] = useState(() => new Set());
-  const { added, untagged, suggested } = sortTopicWords(topic, words, tags);
-  const tag = findTagByName(tags, topic.tag);
-  const listed = new Set([...added, ...untagged].map((e) => e.word.id));
-  // Words the person tagged with this topic themselves, beyond the list.
-  const extra = tag ? words.filter((w) => w.tagIds.includes(tag.id) && !listed.has(w.id)) : [];
-  const haveCount = added.length + extra.length;
+  const { existing, suggested } = sortTopicWords(topic, words, place);
+  const inTopic = topicWords(topic.id, words, place);
 
   const run = async (entries, action) => {
     if (entries.length === 0) return;
@@ -116,8 +107,8 @@ function TopicView({ topic, words, tags, onBack, onAddWords, onTagWords, onPract
       });
     }
   };
-  const add = (entries) => run(entries, (list) => onAddWords(topic.tag, list));
-  const tagExisting = (entries) => run(entries, (list) => onTagWords(topic.tag, list.map((e) => e.word)));
+  const add = (entries) => run(entries, (list) => onAddWords(topic.id, list, place));
+  const addExisting = (entries) => run(entries, (list) => onAddToTopic(topic.id, list.map((e) => e.word), place));
   const anyBusy = busy.size > 0;
 
   return (
@@ -127,31 +118,36 @@ function TopicView({ topic, words, tags, onBack, onAddWords, onTagWords, onPract
           <ArrowLeft size={18} />
         </button>
         <h2 className="flex-1" style={{ fontFamily: FONT_DISPLAY, color: '#F5F1E8', fontSize: '1.3rem' }}>
-          {topic.icon ? `${topic.icon} ` : ''}
-          {topic.title}
+          {topic.icon} {topic.title}
         </h2>
-        {haveCount > 0 && tag && (
+        {inTopic.length > 0 && (
           <button
             type="button"
-            onClick={() => onPractice(tag.id)}
+            onClick={() => onPractice(topic.id, place)}
             className="flex items-center gap-1.5 px-3 py-2 rounded-lg text-sm font-medium"
             style={{ background: '#C41E3A', color: '#F5F1E8', fontFamily: FONT_BODY }}
           >
-            <Play size={14} /> Вежбај ({haveCount})
+            <Play size={14} /> Вежбај ({inTopic.length})
           </button>
         )}
       </div>
+      {placeBar}
+      {placeName && (
+        <p style={{ color: '#8892AE', fontSize: '0.85rem', marginTop: -6 }}>
+          Речи које додате овде виде сви у групи „{placeName}“.
+        </p>
+      )}
 
-      {(suggested.length > 0 || untagged.length > 0) && (
+      {(suggested.length > 0 || existing.length > 0) && (
         <Section
-          title={`ПРЕДЛОЗИ · ${suggested.length + untagged.length}`}
+          title={`ПРЕДЛОЗИ · ${suggested.length + existing.length}`}
           action={
             <button
               type="button"
               disabled={anyBusy}
               onClick={async () => {
                 await add(suggested);
-                await tagExisting(untagged);
+                await addExisting(existing);
               }}
               className="text-xs px-3 py-1.5 rounded-md"
               style={{ background: '#F5F1E8', color: '#12192E', fontFamily: FONT_BODY, opacity: anyBusy ? 0.5 : 1 }}
@@ -167,19 +163,19 @@ function TopicView({ topic, words, tags, onBack, onAddWords, onTagWords, onPract
               </RowButton>
             </Row>
           ))}
-          {untagged.map((e) => (
-            <Row key={e.sr} sr={e.word.sr} ru={e.word.ru} note="већ је у вашим речима">
-              <RowButton busy={busy.has(e.sr)} onClick={() => tagExisting([e])} label={`Додај ${e.sr} у тему`}>
-                <Tag size={15} />
+          {existing.map((e) => (
+            <Row key={e.sr} sr={e.word.sr} ru={e.word.ru} note="већ је сачувана">
+              <RowButton busy={busy.has(e.sr)} onClick={() => addExisting([e])} label={`Додај ${e.sr} у тему`}>
+                <FolderInput size={15} />
               </RowButton>
             </Row>
           ))}
         </Section>
       )}
 
-      {haveCount > 0 && (
-        <Section title={`ВАШЕ РЕЧИ · ${haveCount}`}>
-          {[...added.map((e) => e.word), ...extra].map((w) => (
+      {inTopic.length > 0 && (
+        <Section title={`У ТЕМИ · ${inTopic.length}`}>
+          {inTopic.map((w) => (
             <Row key={w.id} sr={w.sr} ru={w.ru}>
               <span className="p-2" style={{ color: '#D4A54A' }}>
                 <Check size={16} />

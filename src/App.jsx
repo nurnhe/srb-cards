@@ -33,9 +33,9 @@ export default function App() {
   // actually went wrong instead of one generic line every time.
   const [storageError, setStorageError] = useState(null);
   const [tab, setTab] = useState('practice');
-  // Tag ids Practice should start narrowed to — set by a topic's "Вежбај"
-  // button. `key` bumps on every press so Practice restarts with them.
-  const [practiceFocus, setPracticeFocus] = useState({ tagIds: [], key: 0 });
+  // What Practice should start narrowed to — set by a topic's "Вежбај"
+  // button. `key` bumps on every press so Practice restarts with it.
+  const [practiceFocus, setPracticeFocus] = useState({ topic: null, scope: 'all', key: 0 });
   // Derived from Supabase's own session state rather than a synchronous
   // localStorage check — a session can't be confirmed valid without asking
   // Supabase, so this starts null ("still checking") until getSession()
@@ -289,49 +289,69 @@ export default function App() {
     [tagWord]
   );
 
-  // Adds suggested words from a topic (Topics screen): saves each word and
-  // tags it with the topic. Failures are counted and reported once at the end
-  // (see linkWords' comment for why). Parts of speech are looked up
-  // afterwards in the background, one word at a time so a "Додај све" of
-  // twenty words doesn't fire twenty Wiktionary requests at once.
+  // Puts a word into a topic. Topics belong to the word, so everyone who can
+  // see it sees the topic too. Returns whether it saved (see linkWords).
+  const addWordTopic = useCallback(async (wordId, topic) => {
+    const { data, error } = await api.addWordTopic(wordId, topic);
+    if (error || !data?.topic) {
+      setStorageError(describeSaveError(error, 'Не могу да додам реч у тему.'));
+      return false;
+    }
+    setStorageError(null);
+    setWords((prev) =>
+      prev.map((w) =>
+        w.id === wordId && !(w.topics || []).includes(data.topic)
+          ? { ...w, topics: [...(w.topics || []), data.topic] }
+          : w
+      )
+    );
+    return true;
+  }, []);
+
+  // Topics screen, "+" or "Додај све": saves each suggested word, puts it in
+  // the topic and, when a group is chosen (place = a group id, not 'mine'),
+  // shares it to that group. Failures are counted and reported once at the
+  // end (see linkWords' comment for why). Parts of speech are looked up
+  // afterwards in the background, one word at a time, so adding twenty words
+  // doesn't fire twenty Wiktionary requests at once.
   // entries: [{ sr, ru }]
   const addTopicWords = useCallback(
-    async (topicTag, entries) => {
+    async (topic, entries, place) => {
       const created = [];
-      let failedWords = 0;
-      let failedTags = 0;
+      let failed = 0;
       for (const { sr, ru } of entries) {
         const word = await addWord(sr, ru, null);
         if (!word) {
-          failedWords += 1;
+          failed += 1;
           continue;
         }
         created.push(word);
-        if (!(await tagWord(word.id, topicTag))) failedTags += 1;
+        let ok = await addWordTopic(word.id, topic);
+        if (place !== 'mine') ok = (await shareWordToGroup(word.id, place)) && ok;
+        if (!ok) failed += 1;
       }
-      if (failedWords || failedTags) {
-        const parts = [];
-        if (failedWords) parts.push(`${failedWords} речи није сачувано`);
-        if (failedTags) parts.push(`${failedTags} речи није додато у тему`);
-        setStorageError(`${parts.join(', ')}. Покушајте поново.`);
-      }
+      if (failed) setStorageError(`${failed} речи није сачувано у тему. Покушајте поново.`);
       void (async () => {
         for (const word of created) await autoTagPartOfSpeech(word);
       })();
     },
-    [addWord, tagWord, autoTagPartOfSpeech]
+    [addWord, addWordTopic, shareWordToGroup, autoTagPartOfSpeech]
   );
 
-  // Puts words the person already has into a topic (tags them).
-  const tagWordsWithTopic = useCallback(
-    async (topicTag, wordList) => {
+  // Topics screen: puts words that are already saved into the topic, and
+  // shares them to the chosen group if they aren't there yet.
+  const addExistingToTopic = useCallback(
+    async (topic, wordList, place) => {
       let failed = 0;
       for (const word of wordList) {
-        if (!(await tagWord(word.id, topicTag))) failed += 1;
+        let ok = true;
+        if (place !== 'mine' && !(word.groupIds || []).includes(place)) ok = await shareWordToGroup(word.id, place);
+        if (ok && !(word.topics || []).includes(topic)) ok = await addWordTopic(word.id, topic);
+        if (!ok) failed += 1;
       }
       if (failed) setStorageError(`${failed} речи није додато у тему. Покушајте поново.`);
     },
-    [tagWord]
+    [addWordTopic, shareWordToGroup]
   );
 
   // The one-off pass for words already saved: goes through every word that
@@ -677,18 +697,19 @@ export default function App() {
                 tags={tags}
                 groups={groups}
                 onAnswer={recordAnswer}
-                initialTagIds={practiceFocus.tagIds}
+                initialTopic={practiceFocus.topic}
+                initialScope={practiceFocus.scope}
               />
             )}
             {tab === 'topics' && (
               <Topics
                 words={words}
-                tags={tags}
+                groups={groups}
                 isNewUser={words.length === 0}
                 onAddWords={addTopicWords}
-                onTagWords={tagWordsWithTopic}
-                onPractice={(tagId) => {
-                  setPracticeFocus((prev) => ({ tagIds: [tagId], key: prev.key + 1 }));
+                onAddToTopic={addExistingToTopic}
+                onPractice={(topic, place) => {
+                  setPracticeFocus((prev) => ({ topic, scope: place, key: prev.key + 1 }));
                   setTab('practice');
                 }}
               />

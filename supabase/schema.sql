@@ -25,6 +25,14 @@ create table if not exists public.word_links (
   primary key (word_id, related_word_id)
 );
 
+-- Topics: part of the word, so shared along with it (unlike tags) ---------------
+create table if not exists public.word_topics (
+  word_id    uuid not null references public.words(id) on delete cascade,
+  topic      text not null check (length(topic) between 1 and 50),
+  created_at timestamptz not null default now(),
+  primary key (word_id, topic)
+);
+
 -- Tags, unique per person (not across the whole app) ------------------------
 create table if not exists public.tags (
   id      uuid primary key default gen_random_uuid(),
@@ -298,6 +306,14 @@ create policy "users manage links between visible words" on public.word_links
   for all
   using (public.word_is_visible(word_id) and public.word_is_visible(related_word_id))
   with check (public.word_is_visible(word_id) and public.word_is_visible(related_word_id));
+
+-- word_topics: same as word_links — a word's topics go wherever the word goes.
+alter table public.word_topics enable row level security;
+drop policy if exists "topics follow the word" on public.word_topics;
+create policy "topics follow the word" on public.word_topics
+  for all
+  using (public.word_is_visible(word_id))
+  with check (public.word_is_visible(word_id));
 
 -- word_tags: only the WORD side follows word_is_visible. The TAG side stays
 -- `t.user_id = auth.uid()` — tags remain a strictly personal namespace, even

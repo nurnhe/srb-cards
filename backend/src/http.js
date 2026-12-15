@@ -66,7 +66,7 @@ export function cleanWordFields({ sr, ru, example }) {
 // the 5 MB request cap, which is otherwise the only thing stopping someone
 // saving a whole book into one word. Checked after trimming and, for sr,
 // after any Cyrillic-to-Latin conversion (the stored form).
-export const LIMITS = { sr: 100, ru: 300, example: 500, tag: 50, group: 100 };
+export const LIMITS = { sr: 100, ru: 300, example: 500, tag: 50, group: 100, topic: 50 };
 
 // Name of the first word field over its limit ('sr' | 'ru' | 'example'), or
 // null if all fit.
@@ -137,4 +137,16 @@ export async function fetchAllRows(buildPage, pageSize = 1000) {
     if (total !== null ? rows.length >= total : data.length < pageSize) break;
   }
   return { data: rows, error: null };
+}
+
+// True for "that table doesn't exist" — from PostgREST (PGRST205, its schema
+// cache has no such table) or Postgres itself (42P01). Used where a table
+// added by a migration may not be there yet (word_topics, migration 012).
+export function isMissingTable(error) {
+  return error?.code === 'PGRST205' || error?.code === '42P01';
+}
+
+// A topic name as stored: trimmed, single spaces, lower case. '' if empty.
+export function cleanTopic(value) {
+  return String(value ?? '').trim().replace(/\s+/g, ' ').toLowerCase();
 }

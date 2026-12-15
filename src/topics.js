@@ -1,9 +1,10 @@
 // Topics: ready-made word lists to start from, one per everyday theme.
 //
-// A topic is just a tag. Adding a suggested word saves it with the topic's
-// tag (`tag` below), so the words show up under that tag in the Words list
-// and Practice can be narrowed to the topic with the usual tag filter. No
-// database change was needed for any of this.
+// A topic belongs to the word (table word_topics, migration 012), not to the
+// person: everyone who can see a word sees its topics, so words shared to a
+// study group show under the same topic for every member. That's how topics
+// differ from tags, which stay personal. A word's topics arrive from the
+// server as `word.topics`, a list of topic ids like 'hrana'.
 //
 // Serbian is written in Latin script and lower case, the way the server
 // stores it anyway. Russian translations use "е", never "ё", because answer
@@ -11,11 +12,11 @@
 // translations are separated by commas, like everywhere else in the app.
 // A Serbian word should appear in only one topic (a test checks this).
 
-import { findDuplicateWord, normalize } from './logic';
+import { findDuplicateWord, scopeWords } from './logic';
 
 export const TOPICS = [
   {
-    tag: 'hrana',
+    id: 'hrana',
     title: 'Храна',
     icon: '🍞',
     words: [
@@ -50,7 +51,7 @@ export const TOPICS = [
     ],
   },
   {
-    tag: 'prevoz',
+    id: 'prevoz',
     title: 'Превоз',
     icon: '🚌',
     words: [
@@ -80,7 +81,7 @@ export const TOPICS = [
     ],
   },
   {
-    tag: 'kod lekara',
+    id: 'kod lekara',
     title: 'Код лекара',
     icon: '🩺',
     words: [
@@ -111,7 +112,7 @@ export const TOPICS = [
     ],
   },
   {
-    tag: 'kuća',
+    id: 'kuća',
     title: 'Кућа и стан',
     icon: '🏠',
     words: [
@@ -141,7 +142,7 @@ export const TOPICS = [
     ],
   },
   {
-    tag: 'porodica',
+    id: 'porodica',
     title: 'Породица',
     icon: '👪',
     words: [
@@ -169,7 +170,7 @@ export const TOPICS = [
     ],
   },
   {
-    tag: 'kupovina',
+    id: 'kupovina',
     title: 'Куповина',
     icon: '🛒',
     words: [
@@ -196,7 +197,7 @@ export const TOPICS = [
     ],
   },
   {
-    tag: 'odeća',
+    id: 'odeća',
     title: 'Одећа',
     icon: '👕',
     words: [
@@ -223,7 +224,7 @@ export const TOPICS = [
     ],
   },
   {
-    tag: 'posao',
+    id: 'posao',
     title: 'Посао',
     icon: '💼',
     words: [
@@ -247,7 +248,7 @@ export const TOPICS = [
     ],
   },
   {
-    tag: 'vreme',
+    id: 'vreme',
     title: 'Време напољу',
     icon: '🌦️',
     words: [
@@ -273,7 +274,7 @@ export const TOPICS = [
     ],
   },
   {
-    tag: 'dani',
+    id: 'dani',
     title: 'Дани и сати',
     icon: '📅',
     words: [
@@ -302,38 +303,46 @@ export const TOPICS = [
   },
 ];
 
-// For one topic, sorts its suggested words into three lists:
-//   added      — already in the person's words AND tagged with this topic
-//   untagged   — already in their words, but not tagged with this topic yet
-//                (one tap tags the existing word instead of creating a copy)
-//   suggested  — not in their words at all
+export function topicTitle(id) {
+  return TOPICS.find((t) => t.id === id)?.title || id;
+}
+
+const hasTopic = (word, topicId) => (word.topics || []).includes(topicId);
+
+// The words a topic screen works with for a given place: 'mine' (the
+// person's own words) or a group id (the words shared to that group).
+export function wordsForPlace(words, place) {
+  return place === 'mine' ? (words || []).filter((w) => w.mine) : scopeWords(words, place);
+}
+
+// For one topic and one place ('mine' or a group id), sorts the topic's
+// suggested words into three lists:
+//   added      — already there, and in this topic
+//   existing   — a word that's already saved but not in this topic here yet:
+//                either it's there without the topic, or it's one of the
+//                person's own words not yet shared to this group. One tap
+//                adds the topic (and shares it), instead of saving a copy.
+//   suggested  — nowhere yet
 // Each entry is { sr, ru, word } where `word` is the saved word, if any.
 // Matching ignores case and script, the same way the Add form spots a
 // duplicate (findDuplicateWord).
-export function sortTopicWords(topic, words, tags) {
-  const tag = findTagByName(tags, topic.tag);
+export function sortTopicWords(topic, words, place) {
+  const here = wordsForPlace(words, place);
+  const own = (words || []).filter((w) => w.mine);
   const added = [];
-  const untagged = [];
+  const existing = [];
   const suggested = [];
   for (const [sr, ru] of topic.words) {
-    const word = findDuplicateWord(sr, words);
+    const word = findDuplicateWord(sr, here) || findDuplicateWord(sr, own);
     if (!word) suggested.push({ sr, ru, word: null });
-    else if (tag && (word.tagIds || []).includes(tag.id)) added.push({ sr, ru, word });
-    else untagged.push({ sr, ru, word });
+    else if (here.includes(word) && hasTopic(word, topic.id)) added.push({ sr, ru, word });
+    else existing.push({ sr, ru, word });
   }
-  return { added, untagged, suggested };
+  return { added, existing, suggested };
 }
 
-// Tag names are matched the way the server matches them: ignoring case.
-export function findTagByName(tags, name) {
-  const target = normalize(name || '');
-  return (tags || []).find((t) => normalize(t.name) === target) || null;
-}
-
-// How many of the person's words carry the topic's tag — includes words they
-// added themselves that aren't on the built-in list.
-export function countTopicWords(topic, words, tags) {
-  const tag = findTagByName(tags, topic.tag);
-  if (!tag) return 0;
-  return (words || []).filter((w) => (w.tagIds || []).includes(tag.id)).length;
+// Every word in a topic at a place — including words not on the built-in
+// list that someone put into the topic themselves.
+export function topicWords(topicId, words, place) {
+  return wordsForPlace(words, place).filter((w) => hasTopic(w, topicId));
 }

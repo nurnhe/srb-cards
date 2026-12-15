@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { TOPICS, sortTopicWords, countTopicWords, findTagByName } from './topics';
+import { TOPICS, sortTopicWords, topicWords, topicTitle } from './topics';
 import { normalize, cyrillicToLatin } from './logic';
 
 describe('TOPICS word lists', () => {
@@ -7,8 +7,8 @@ describe('TOPICS word lists', () => {
     const seen = new Map();
     for (const topic of TOPICS) {
       for (const [sr] of topic.words) {
-        expect(seen.get(sr), `${sr} is in ${seen.get(sr)} and ${topic.tag}`).toBeUndefined();
-        seen.set(sr, topic.tag);
+        expect(seen.get(sr), `${sr} is in ${seen.get(sr)} and ${topic.id}`).toBeUndefined();
+        seen.set(sr, topic.id);
       }
     }
   });
@@ -32,48 +32,62 @@ describe('TOPICS word lists', () => {
     }
   });
 
-  it('keeps topic tags unique and short enough for the server (50 characters)', () => {
-    const names = TOPICS.map((t) => t.tag);
+  it('keeps topic ids unique, lower case and short enough for the server (50 characters)', () => {
+    const names = TOPICS.map((t) => t.id);
+    names.forEach((n) => expect(n).toBe(n.trim().toLowerCase()));
     expect(new Set(names).size).toBe(names.length);
     names.forEach((n) => expect(n.length).toBeLessThanOrEqual(50));
   });
 });
 
 describe('sortTopicWords', () => {
-  const topic = { tag: 'hrana', words: [['hleb', 'хлеб'], ['mleko', 'молоко'], ['sir', 'сыр']] };
-  const tags = [{ id: 't1', name: 'Hrana' }];
+  const topic = { id: 'hrana', words: [['hleb', 'хлеб'], ['mleko', 'молоко'], ['sir', 'сыр'], ['riba', 'рыба']] };
 
   it('suggests everything to someone with no words', () => {
-    const { added, untagged, suggested } = sortTopicWords(topic, [], []);
+    const { added, existing, suggested } = sortTopicWords(topic, [], 'mine');
     expect(added).toEqual([]);
-    expect(untagged).toEqual([]);
-    expect(suggested.map((e) => e.sr)).toEqual(['hleb', 'mleko', 'sir']);
+    expect(existing).toEqual([]);
+    expect(suggested.map((e) => e.sr)).toEqual(['hleb', 'mleko', 'sir', 'riba']);
   });
 
-  it('tells apart words already in the topic from words saved without it', () => {
+  it('for my own words: tells apart words in the topic from words saved without it', () => {
     const words = [
-      { id: 'w1', sr: 'hleb', ru: 'хлеб', tagIds: ['t1'] },
-      // Saved in Cyrillic spelling, no topic tag yet — still the same word.
-      { id: 'w2', sr: 'млеко', ru: 'молоко', tagIds: [] },
+      { id: 'w1', sr: 'hleb', mine: true, topics: ['hrana'], groupIds: [] },
+      // Saved in Cyrillic spelling, no topic yet — still the same word.
+      { id: 'w2', sr: 'млеко', mine: true, topics: [], groupIds: [] },
+      // Someone else's word I can see — not mine, so it doesn't count here.
+      { id: 'w3', sr: 'sir', mine: false, topics: ['hrana'], groupIds: ['g1'] },
     ];
-    const { added, untagged, suggested } = sortTopicWords(topic, words, tags);
+    const { added, existing, suggested } = sortTopicWords(topic, words, 'mine');
     expect(added.map((e) => e.word.id)).toEqual(['w1']);
-    expect(untagged.map((e) => e.word.id)).toEqual(['w2']);
-    expect(suggested.map((e) => e.sr)).toEqual(['sir']);
+    expect(existing.map((e) => e.word.id)).toEqual(['w2']);
+    expect(suggested.map((e) => e.sr)).toEqual(['sir', 'riba']);
   });
 
-  it('counts words tagged with the topic, including ones not on the list', () => {
+  it('for a group: a groupmate\'s word counts, and my unshared word is offered instead of a copy', () => {
     const words = [
-      { id: 'w1', sr: 'hleb', tagIds: ['t1'] },
-      { id: 'w3', sr: 'burek', tagIds: ['t1'] },
-      { id: 'w4', sr: 'kuća', tagIds: [] },
+      { id: 'w1', sr: 'hleb', mine: false, topics: ['hrana'], groupIds: ['g1'] },
+      { id: 'w2', sr: 'mleko', mine: true, topics: ['hrana'], groupIds: [] },
+      { id: 'w3', sr: 'sir', mine: true, topics: [], groupIds: ['g1'] },
     ];
-    expect(countTopicWords(topic, words, tags)).toBe(2);
-    expect(countTopicWords(topic, words, [])).toBe(0);
+    const { added, existing, suggested } = sortTopicWords(topic, words, 'g1');
+    expect(added.map((e) => e.word.id)).toEqual(['w1']);
+    expect(existing.map((e) => e.word.id)).toEqual(['w2', 'w3']);
+    expect(suggested.map((e) => e.sr)).toEqual(['riba']);
   });
 
-  it('matches tag names ignoring case', () => {
-    expect(findTagByName(tags, 'HRANA')?.id).toBe('t1');
-    expect(findTagByName(tags, 'prevoz')).toBeNull();
+  it('lists every word in a topic at a place, including ones not on the built-in list', () => {
+    const words = [
+      { id: 'w1', sr: 'hleb', mine: true, topics: ['hrana'], groupIds: ['g1'] },
+      { id: 'w2', sr: 'burek', mine: false, topics: ['hrana'], groupIds: ['g1'] },
+      { id: 'w3', sr: 'kuća', mine: true, topics: [], groupIds: ['g1'] },
+    ];
+    expect(topicWords('hrana', words, 'g1').map((w) => w.id)).toEqual(['w1', 'w2']);
+    expect(topicWords('hrana', words, 'mine').map((w) => w.id)).toEqual(['w1']);
+  });
+
+  it('names a topic by its title, or by its id when it isn\'t a built-in one', () => {
+    expect(topicTitle('hrana')).toBe('Храна');
+    expect(topicTitle('moja tema')).toBe('moja tema');
   });
 });

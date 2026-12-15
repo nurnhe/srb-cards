@@ -205,6 +205,8 @@ of running the frontend and backend on genuinely separate hosts.
 | `DELETE /api/links?a=&b=` | Unlink two words |
 | `POST /api/words/:id/tags` | Tag by name, creating the tag if needed; returns the tag |
 | `DELETE /api/words/:wordId/tags/:tagId` | Remove a tag from a word |
+| `POST /api/words/:id/topics` | Put a word into a topic (`{topic}`); returns `{topic}` |
+| `DELETE /api/words/:id/topics/:topic` | Take a word out of a topic |
 | `GET /api/health` | Liveness check |
 | `GET /api/config` | Public Supabase URL + anon key for the browser's sign-in (no login needed) |
 
@@ -306,6 +308,13 @@ docker run --rm --name srb-cards-prod \
   select-then-insert-with-retry-on-conflict race-free, scoped to the
   caller's own tags via `req.supabase`. `word_tags` has no `user_id` column
   either, same reasoning as `word_links`.
+- **word_topics** (migration `012`): `word_id` (fk → words, cascade),
+  `topic text` (a topic id like `hrana`, see `src/topics.js`). Unlike tags, a
+  topic is part of the word: its RLS follows `word_is_visible`, same as
+  `word_links`, so a word shared to a group shows under the same topic for
+  every member. `GET /api/vocabulary` still answers if the table doesn't
+  exist yet (`isMissingTable`), so the app can't break if it's deployed
+  before the SQL is run.
 - **Study groups**: `groups` (`id`, `name`, `invite_code` unique, `created_by`,
   `created_at`), `group_members` (`group_id`, `user_id`, `joined_at`),
   `word_groups` (`word_id`, `group_id` — a row's presence means that word is
@@ -398,6 +407,15 @@ projects), and update `supabase/schema.sql` (the from-scratch version used for
 the test database) in the same change.
 
 ## Key conventions (`App.jsx` and the screen files)
+
+- **Topics** (`Теме` tab, `src/Topics.jsx`; word lists and helpers in
+  `src/topics.js`): ten built-in everyday topics, each with ~20 starter words
+  (Serbian Latin + Russian). Opening one shows suggested words with a one-tap
+  "+" or "Додај све"; a word already saved gets put into the topic instead of
+  copied. With study groups, words are added to (and shared with) a chosen
+  group — the first one by default — or to "Само моје". "Вежбај" opens
+  Practice narrowed to that topic and place. A brand-new account with no words
+  starts on this tab.
 
 - **Part-of-speech tags**: the Wiktionary page's part-of-speech headings become
   ordinary tags named in Serbian (`glagol`, `imenica`, `pridev`, `prilog`,
