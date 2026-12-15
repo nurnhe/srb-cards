@@ -11,6 +11,7 @@ import { Practice } from './Practice';
 import { WordsList } from './WordsList';
 import { AddWord } from './AddWord';
 import { Groups } from './Groups';
+import { Topics } from './Topics';
 import {
   otherScript,
   normalize,
@@ -32,6 +33,9 @@ export default function App() {
   // actually went wrong instead of one generic line every time.
   const [storageError, setStorageError] = useState(null);
   const [tab, setTab] = useState('practice');
+  // What Practice should start narrowed to — set by a topic's "Вежбај"
+  // button. `key` bumps on every press so Practice restarts with it.
+  const [practiceFocus, setPracticeFocus] = useState({ topic: null, scope: 'all', key: 0 });
   // Derived from Supabase's own session state rather than a synchronous
   // localStorage check — a session can't be confirmed valid without asking
   // Supabase, so this starts null ("still checking") until getSession()
@@ -101,14 +105,17 @@ export default function App() {
     setTags(data.tags || []);
     setWords(data.words || []);
     setGroups(data.groups || []);
-    return { unauthorized: false };
+    return { unauthorized: false, wordCount: (data.words || []).length };
   }, []);
 
   // load words + links + tags from the backend on mount, once authed
   useEffect(() => {
     if (!authed) return;
     (async () => {
-      const { unauthorized } = await reloadAll();
+      const { unauthorized, wordCount } = await reloadAll();
+      // Someone with no words yet (a brand-new account) starts on Topics,
+      // where they can pick ready-made words, instead of an empty Practice.
+      if (wordCount === 0) setTab('topics');
       // Rendering the normal app shell here would flash it for one frame
       // right before the pending reload above actually navigates away.
       if (!unauthorized) setReady(true);
@@ -280,6 +287,71 @@ export default function App() {
       }
     },
     [tagWord]
+  );
+
+  // Puts a word into a topic. Topics belong to the word, so everyone who can
+  // see it sees the topic too. Returns whether it saved (see linkWords).
+  const addWordTopic = useCallback(async (wordId, topic) => {
+    const { data, error } = await api.addWordTopic(wordId, topic);
+    if (error || !data?.topic) {
+      setStorageError(describeSaveError(error, 'Не могу да додам реч у тему.'));
+      return false;
+    }
+    setStorageError(null);
+    setWords((prev) =>
+      prev.map((w) =>
+        w.id === wordId && !(w.topics || []).includes(data.topic)
+          ? { ...w, topics: [...(w.topics || []), data.topic] }
+          : w
+      )
+    );
+    return true;
+  }, []);
+
+  // Topics screen, "+" or "Додај све": saves each suggested word, puts it in
+  // the topic and, when a group is chosen (place = a group id, not 'mine'),
+  // shares it to that group. Failures are counted and reported once at the
+  // end (see linkWords' comment for why). Parts of speech are looked up
+  // afterwards in the background, one word at a time, so adding twenty words
+  // doesn't fire twenty Wiktionary requests at once.
+  // entries: [{ sr, ru }]
+  const addTopicWords = useCallback(
+    async (topic, entries, place) => {
+      const created = [];
+      let failed = 0;
+      for (const { sr, ru } of entries) {
+        const word = await addWord(sr, ru, null);
+        if (!word) {
+          failed += 1;
+          continue;
+        }
+        created.push(word);
+        let ok = await addWordTopic(word.id, topic);
+        if (place !== 'mine') ok = (await shareWordToGroup(word.id, place)) && ok;
+        if (!ok) failed += 1;
+      }
+      if (failed) setStorageError(`${failed} речи није сачувано у тему. Покушајте поново.`);
+      void (async () => {
+        for (const word of created) await autoTagPartOfSpeech(word);
+      })();
+    },
+    [addWord, addWordTopic, shareWordToGroup, autoTagPartOfSpeech]
+  );
+
+  // Topics screen: puts words that are already saved into the topic, and
+  // shares them to the chosen group if they aren't there yet.
+  const addExistingToTopic = useCallback(
+    async (topic, wordList, place) => {
+      let failed = 0;
+      for (const word of wordList) {
+        let ok = true;
+        if (place !== 'mine' && !(word.groupIds || []).includes(place)) ok = await shareWordToGroup(word.id, place);
+        if (ok && !(word.topics || []).includes(topic)) ok = await addWordTopic(word.id, topic);
+        if (!ok) failed += 1;
+      }
+      if (failed) setStorageError(`${failed} речи није додато у тему. Покушајте поново.`);
+    },
+    [addWordTopic, shareWordToGroup]
   );
 
   // The one-off pass for words already saved: goes through every word that
@@ -618,7 +690,30 @@ export default function App() {
           </div>
         ) : (
           <>
-            {tab === 'practice' && <Practice words={words} tags={tags} groups={groups} onAnswer={recordAnswer} />}
+            {tab === 'practice' && (
+              <Practice
+                key={practiceFocus.key}
+                words={words}
+                tags={tags}
+                groups={groups}
+                onAnswer={recordAnswer}
+                initialTopic={practiceFocus.topic}
+                initialScope={practiceFocus.scope}
+              />
+            )}
+            {tab === 'topics' && (
+              <Topics
+                words={words}
+                groups={groups}
+                isNewUser={words.length === 0}
+                onAddWords={addTopicWords}
+                onAddToTopic={addExistingToTopic}
+                onPractice={(topic, place) => {
+                  setPracticeFocus((prev) => ({ topic, scope: place, key: prev.key + 1 }));
+                  setTab('practice');
+                }}
+              />
+            )}
             {tab === 'words' && (
               <WordsList
                 words={words}
@@ -722,6 +817,7 @@ function Header({ onLogout, onOpenGroups, groupsActive }) {
 function TabBar({ tab, setTab, count }) {
   const tabs = [
     { id: 'practice', label: 'Вежбање' },
+    { id: 'topics', label: 'Теме' },
     { id: 'words', label: `Речи${count ? ` · ${count}` : ''}` },
     { id: 'add', label: 'Додај' },
   ];

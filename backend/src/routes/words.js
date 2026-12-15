@@ -1,6 +1,6 @@
 import { Router } from 'express';
 import { ensureTag } from '../tags.js';
-import { route, fail, cleanWordFields, isValidId, tooLongField, tooLongBody, LIMITS, UNIQUE_VIOLATION } from '../http.js';
+import { route, fail, cleanWordFields, isValidId, tooLongField, tooLongBody, LIMITS, UNIQUE_VIOLATION, cleanTopic } from '../http.js';
 
 const router = Router();
 
@@ -50,7 +50,7 @@ router.post(
     // that. user_id itself is never sent to the client (see attachOwnership
     // in shape.js) — nothing else in this app exposes one user's id to
     // another, and there's no reason to start with this one.
-    res.status(201).json({ id, ...fields, relatedIds: [], tagIds: [], groupIds: [], correct_count: 0, wrong_count: 0, mine: true });
+    res.status(201).json({ id, ...fields, relatedIds: [], tagIds: [], groupIds: [], topics: [], correct_count: 0, wrong_count: 0, mine: true });
   })
 );
 
@@ -190,6 +190,38 @@ router.delete(
       .eq('word_id', req.params.wordId)
       .eq('group_id', req.params.groupId);
     if (error) return fail(res, 'DELETE /api/words/:wordId/groups/:groupId', error);
+    res.status(204).end();
+  })
+);
+
+// Puts a word into a topic (or does nothing if it's already there — upsert).
+// Topics belong to the word, so everyone who can see the word sees them;
+// RLS on word_topics (migration 012) checks the caller can see the word.
+router.post(
+  '/:id/topics',
+  route(async (req, res) => {
+    const topic = cleanTopic(req.body?.topic);
+    if (!topic) return res.status(400).json({ error: 'topic is required' });
+    if (topic.length > LIMITS.topic) return res.status(400).json(tooLongBody('topic'));
+    const { error } = await req.supabase
+      .from('word_topics')
+      .upsert([{ word_id: req.params.id, topic }], { onConflict: 'word_id,topic' });
+    if (error) return fail(res, 'POST /api/words/:id/topics', error);
+    res.json({ topic });
+  })
+);
+
+router.delete(
+  '/:id/topics/:topic',
+  route(async (req, res) => {
+    const topic = cleanTopic(req.params.topic);
+    if (!topic) return res.status(400).json({ error: 'topic is required' });
+    const { error } = await req.supabase
+      .from('word_topics')
+      .delete()
+      .eq('word_id', req.params.id)
+      .eq('topic', topic);
+    if (error) return fail(res, 'DELETE /api/words/:id/topics/:topic', error);
     res.status(204).end();
   })
 );

@@ -171,6 +171,7 @@ describe('GET /api/vocabulary with more than 1000 rows', () => {
       word_groups: wordGroups,
       word_progress: progress,
       groups,
+      word_topics: [{ word_id: 'w0000', topic: 'hrana' }],
     };
 
     const fakeSupabase = {
@@ -209,6 +210,45 @@ describe('GET /api/vocabulary with more than 1000 rows', () => {
       expect(body.words[1499]).toMatchObject({ mine: true, groupIds: [], correct_count: 0, wrong_count: 0 });
       expect(body.words.some((w) => 'user_id' in w)).toBe(false);
       expect(body.groups).toEqual([{ id: 'g1', name: 'Друштво' }]);
+      expect(body.words[0].topics).toEqual(['hrana']);
+      expect(body.words[1499].topics).toEqual([]);
+    } finally {
+      server.close();
+    }
+  });
+
+  // Deploying the app before running migration 012 must not lock anyone out.
+  it('still loads when the word_topics table does not exist yet', async () => {
+    const { default: express } = await import('express');
+    const { default: vocabulary } = await import('./routes/vocabulary.js');
+    const tables = {
+      words: [{ id: 'w1', sr: 'hleb', ru: 'хлеб', example: null, user_id: 'me' }],
+      word_links: [], tags: [], word_tags: [], word_groups: [], word_progress: [], groups: [],
+    };
+    const fakeSupabase = {
+      from(table) {
+        const rows = tables[table];
+        const q = {
+          select: () => q,
+          order: () => q,
+          range: () => Promise.resolve(
+            rows
+              ? { data: rows, error: null, count: rows.length }
+              : { data: null, error: { code: 'PGRST205', message: `Could not find the table 'public.${table}'` } }
+          ),
+        };
+        return q;
+      },
+    };
+    const app = express();
+    app.use((req, res, next) => { req.supabase = fakeSupabase; req.userId = 'me'; next(); });
+    app.use('/api/vocabulary', vocabulary);
+    const server = await new Promise((resolve) => { const s = app.listen(0, () => resolve(s)); });
+    try {
+      const res = await fetch(`http://127.0.0.1:${server.address().port}/api/vocabulary`);
+      const body = await res.json();
+      expect(res.status).toBe(200);
+      expect(body.words[0]).toMatchObject({ sr: 'hleb', topics: [] });
     } finally {
       server.close();
     }

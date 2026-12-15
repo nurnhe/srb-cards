@@ -16,6 +16,7 @@ import {
 } from './logic';
 import { DirectionPill, TagFilterPill, PosBadge, ShowMoreTagsButton } from './components/Pills';
 import { DictScopeBar } from './components/DictScopeBar';
+import { topicTitle } from './topics';
 import { PronounceButton } from './components/PronounceButton';
 import { IpaText } from './components/IpaText';
 
@@ -24,9 +25,11 @@ import { IpaText } from './components/IpaText';
 const PRACTICE_TIMER_SECONDS = 30;
 const TIMER_ENABLED_STORAGE_KEY = 'practiceTimerEnabled';
 
-export function Practice({ words, tags, groups, onAnswer }) {
+export function Practice({ words, tags, groups, onAnswer, initialScope, initialTopic }) {
   const [direction, setDirection] = useState('sr-ru'); // sr-ru: show SR, ask RU
-  const [scope, setScope] = useState('all'); // 'all' | 'mine' | a group id
+  const [scope, setScope] = useState(initialScope || 'all'); // 'all' | 'mine' | a group id
+  // A topic id (see topics.js) when opened from a topic's "Вежбај" button.
+  const [topic, setTopic] = useState(initialTopic || null);
   const [tagFilter, setTagFilter] = useState(new Set()); // Set of tag ids; empty = all
   const [current, setCurrent] = useState(null);
   const [input, setInput] = useState('');
@@ -99,7 +102,8 @@ export function Practice({ words, tags, groups, onAnswer }) {
   // Dictionary scope (everything / just mine / a specific group) narrows
   // first, then the tag filter — a word must have ALL selected tags
   // (intersection), not just any one of them.
-  const scopedWords = scopeWords(words, scope);
+  // A topic, when chosen, narrows the same way.
+  const scopedWords = scopeWords(words, scope).filter((w) => !topic || (w.topics || []).includes(topic));
   const pool =
     tagFilter.size > 0
       ? scopedWords.filter((w) => Array.from(tagFilter).every((id) => w.tagIds.includes(id)))
@@ -186,7 +190,7 @@ export function Practice({ words, tags, groups, onAnswer }) {
   // words exist but the deck hasn't drawn a first card yet (happens for one
   // render right after mount/word-list changes, before the effect runs)
   if (!current) {
-    if (pool.length === 0 && (tagFilter.size > 0 || scope !== 'all')) {
+    if (pool.length === 0 && (tagFilter.size > 0 || scope !== 'all' || topic)) {
       return (
         <div>
           {groups && groups.length > 0 && (
@@ -194,6 +198,7 @@ export function Practice({ words, tags, groups, onAnswer }) {
               <DictScopeBar groups={groups} scope={scope} onChange={setScope} />
             </div>
           )}
+          {topic && <TopicChip topic={topic} onClear={() => setTopic(null)} />}
           <TagScopeBar tags={tags} words={scopedWords} tagFilter={tagFilter} onChange={setTagFilter} />
           <div
             className="text-center rounded-2xl py-16 px-6"
@@ -289,6 +294,7 @@ export function Practice({ words, tags, groups, onAnswer }) {
           <DictScopeBar groups={groups} scope={scope} onChange={setScope} />
         </div>
       )}
+      {topic && <TopicChip topic={topic} onClear={() => setTopic(null)} />}
       <TagScopeBar tags={tags} words={scopedWords} tagFilter={tagFilter} onChange={setTagFilter} />
 
       {/* direction toggle */}
@@ -556,6 +562,23 @@ function TagScopeBar({ tags, words, tagFilter, onChange }) {
           )}
         </div>
       )}
+    </div>
+  );
+}
+
+// Shown while practice is narrowed to one topic; the cross goes back to all.
+function TopicChip({ topic, onClear }) {
+  return (
+    <div className="mb-1.5 flex justify-center">
+      <button
+        type="button"
+        onClick={onClear}
+        className="flex items-center gap-1.5 px-3 py-1 rounded-full text-xs"
+        style={{ background: '#D4A54A', color: '#12192E', fontFamily: FONT_BODY }}
+        title="Вежбај све теме"
+      >
+        Тема: {topicTitle(topic)} <X size={12} />
+      </button>
     </div>
   );
 }

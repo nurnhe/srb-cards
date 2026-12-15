@@ -145,6 +145,7 @@ describe('POST /api/words (response shape)', () => {
       relatedIds: [],
       tagIds: [],
       groupIds: [],
+      topics: [],
       correct_count: 0,
       wrong_count: 0,
       mine: true,
@@ -306,5 +307,65 @@ describe('POST /api/words/:id/tags length limit', () => {
     const res = await withApp({}, (base) => postJson(base, `/${WORD_ID}/tags`, { name: 'a'.repeat(51) }));
     expect(res.status).toBe(400);
     expect(await res.json()).toMatchObject({ code: 'too_long', field: 'tag', max: 50 });
+  });
+});
+
+describe('POST /api/words/:id/topics', () => {
+  it('upserts a word_topics row with the name cleaned up', async () => {
+    let upserted = null;
+    let opts = null;
+    const fakeSupabase = {
+      from: (table) => {
+        expect(table).toBe('word_topics');
+        return {
+          upsert: (rows, options) => {
+            upserted = rows;
+            opts = options;
+            return Promise.resolve({ error: null });
+          },
+        };
+      },
+    };
+    const res = await withApp(fakeSupabase, (base) =>
+      fetch(`${base}/${WORD_ID}/topics`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ topic: '  Kod   Lekara ' }),
+      })
+    );
+    expect(res.status).toBe(200);
+    expect(await res.json()).toEqual({ topic: 'kod lekara' });
+    expect(upserted).toEqual([{ word_id: WORD_ID, topic: 'kod lekara' }]);
+    expect(opts).toEqual({ onConflict: 'word_id,topic' });
+  });
+
+  it('rejects an empty or too long topic', async () => {
+    const post = (topic) =>
+      withApp({}, (base) =>
+        fetch(`${base}/${WORD_ID}/topics`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ topic }) })
+      );
+    expect((await post('  ')).status).toBe(400);
+    const tooLong = await post('x'.repeat(51));
+    expect(tooLong.status).toBe(400);
+    expect((await tooLong.json()).code).toBe('too_long');
+  });
+});
+
+describe('DELETE /api/words/:id/topics/:topic', () => {
+  it('removes that one topic from the word', async () => {
+    const eqCalls = [];
+    const builder = {
+      delete: () => builder,
+      eq: (col, val) => {
+        eqCalls.push([col, val]);
+        return builder;
+      },
+      then: (resolve) => resolve({ error: null }),
+    };
+    const res = await withApp({ from: () => builder }, (base) =>
+      fetch(`${base}/${WORD_ID}/topics/${encodeURIComponent('kod lekara')}`, { method: 'DELETE' })
+    );
+    expect(res.status).toBe(204);
+    expect(eqCalls).toEqual([['word_id', WORD_ID], ['topic', 'kod lekara']]);
   });
 });

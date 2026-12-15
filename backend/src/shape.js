@@ -50,3 +50,9 @@ export function attachGroupsAndProgress(wordRows, wordGroupRows, progressRows) {
     };
   });
 }
+
+// Each word's topics (word_topics rows), as a plain list of topic names.
+export function attachTopics(wordRows, topicRows) {
+  const topics = groupBy(topicRows, 'word_id', 'topic');
+  return (wordRows || []).map((w) => ({ ...w, topics: topics[w.id] || [] }));
+}

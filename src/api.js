@@ -97,3 +97,8 @@ export const shareWordToGroup = (wordId, groupId) =>
 
 export const unshareWordFromGroup = (wordId, groupId) =>
   request(`/words/${wordId}/groups/${groupId}`, { method: 'DELETE' });
+
+// Topics belong to the word (shared with its group, unlike tags) — see
+// topics.js. Resolves to { topic } with the name as the server saved it.
+export const addWordTopic = (wordId, topic) =>
+  request(`/words/${wordId}/topics`, { method: 'POST', body: { topic } });

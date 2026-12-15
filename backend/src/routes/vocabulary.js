@@ -1,6 +1,6 @@
 import { Router } from 'express';
-import { attachLinksAndTags, attachOwnership, attachGroupsAndProgress } from '../shape.js';
-import { route, fail, WORD_COLUMNS, fetchAllRows } from '../http.js';
+import { attachLinksAndTags, attachOwnership, attachGroupsAndProgress, attachTopics } from '../shape.js';
+import { route, fail, WORD_COLUMNS, fetchAllRows, isMissingTable } from '../http.js';
 
 const router = Router();
 
@@ -21,7 +21,7 @@ router.get(
     // tag assignments add up faster than words do. Every query has a full
     // ordering so pages never overlap or skip rows.
     const exact = { count: 'exact' };
-    const [wordsRes, linksRes, tagsRes, wordTagsRes, wordGroupsRes, progressRes, groupsRes] = await Promise.all([
+    const [wordsRes, linksRes, tagsRes, wordTagsRes, wordGroupsRes, progressRes, groupsRes, topicsRes] = await Promise.all([
       fetchAllRows((from, to) =>
         req.supabase
           .from('words')
@@ -80,16 +80,32 @@ router.get(
           .order('id', { ascending: true })
           .range(from, to)
       ),
+      // Topics are part of the word (shared with its group), see migration 012.
+      fetchAllRows((from, to) =>
+        req.supabase
+          .from('word_topics')
+          .select('word_id, topic', exact)
+          .order('word_id', { ascending: true })
+          .order('topic', { ascending: true })
+          .range(from, to)
+      ),
     ]);
 
     const failed = [wordsRes, linksRes, tagsRes, wordTagsRes, wordGroupsRes, progressRes, groupsRes].find(
       (r) => r.error
     );
     if (failed) return fail(res, 'GET /api/vocabulary', failed.error);
+    // A database where migration 012 hasn't run yet has no word_topics table.
+    // The app still loads then (every word just has no topics), so deploying
+    // before running the SQL can't lock anyone out. Any other error fails.
+    if (topicsRes.error && !isMissingTable(topicsRes.error)) {
+      return fail(res, 'GET /api/vocabulary', topicsRes.error);
+    }
 
     const withLinksAndTags = attachLinksAndTags(wordsRes.data, linksRes.data, wordTagsRes.data);
     const withOwnership = attachOwnership(withLinksAndTags, req.userId);
-    const words = attachGroupsAndProgress(withOwnership, wordGroupsRes.data, progressRes.data);
+    const withProgress = attachGroupsAndProgress(withOwnership, wordGroupsRes.data, progressRes.data);
+    const words = attachTopics(withProgress, topicsRes.error ? [] : topicsRes.data);
 
     res.json({ words, tags: tagsRes.data || [], groups: groupsRes.data || [] });
   })
