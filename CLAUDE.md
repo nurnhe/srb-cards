@@ -47,7 +47,22 @@ shared household password. Each user's words/tags are their own, enforced at
 the database level by row-level security (RLS), not just by app-code
 filtering (see "Database schema" below for the actual policies).
 
-- **Invite-only, no self-service sign-up.** Kira creates every account herself
+- **Sign in with Google** ("Настави са Google налогом" on the login form,
+  `signInWithOAuth` in `src/Auth.jsx`). A first Google sign-in creates the
+  account on the spot — that's the only self-service sign-up, and it works only
+  while Supabase → Authentication → Sign In / Providers → "Allow new users to
+  sign up" is on (turning that on also lets anyone create an email account
+  through Supabase's API, though the app has no form for it). Google sends the
+  person back to `window.location.origin`, so every domain the app runs on
+  (srb.cloudopen.space, learn.serbiasafe.space, localhost) must be in
+  Supabase's Redirect URLs. Setup lives outside the code: a Google Cloud OAuth
+  client whose redirect URI is `https://<project>.supabase.co/auth/v1/callback`,
+  and its ID + secret entered under Supabase → Authentication → Providers →
+  Google — in the real and the test project separately. Supabase links a Google
+  sign-in to an existing email account with the same address. A failed Google
+  sign-in comes back with `error_description` in the address, which the login
+  form shows (`readSignInError`).
+- **Email accounts are invite-only.** Kira creates every email account herself
   in the Supabase Dashboard (Authentication → Users → Add User, auto-confirm
   checked) and relays the initial password to that person directly — there's
   no sign-up UI. Locked-out users use "Заборављена лозинка?" on the login
