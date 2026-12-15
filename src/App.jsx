@@ -11,6 +11,7 @@ import { Practice } from './Practice';
 import { WordsList } from './WordsList';
 import { AddWord } from './AddWord';
 import { Groups } from './Groups';
+import { Topics } from './Topics';
 import {
   otherScript,
   normalize,
@@ -32,6 +33,9 @@ export default function App() {
   // actually went wrong instead of one generic line every time.
   const [storageError, setStorageError] = useState(null);
   const [tab, setTab] = useState('practice');
+  // Tag ids Practice should start narrowed to — set by a topic's "Вежбај"
+  // button. `key` bumps on every press so Practice restarts with them.
+  const [practiceFocus, setPracticeFocus] = useState({ tagIds: [], key: 0 });
   // Derived from Supabase's own session state rather than a synchronous
   // localStorage check — a session can't be confirmed valid without asking
   // Supabase, so this starts null ("still checking") until getSession()
@@ -101,14 +105,17 @@ export default function App() {
     setTags(data.tags || []);
     setWords(data.words || []);
     setGroups(data.groups || []);
-    return { unauthorized: false };
+    return { unauthorized: false, wordCount: (data.words || []).length };
   }, []);
 
   // load words + links + tags from the backend on mount, once authed
   useEffect(() => {
     if (!authed) return;
     (async () => {
-      const { unauthorized } = await reloadAll();
+      const { unauthorized, wordCount } = await reloadAll();
+      // Someone with no words yet (a brand-new account) starts on Topics,
+      // where they can pick ready-made words, instead of an empty Practice.
+      if (wordCount === 0) setTab('topics');
       // Rendering the normal app shell here would flash it for one frame
       // right before the pending reload above actually navigates away.
       if (!unauthorized) setReady(true);
@@ -278,6 +285,51 @@ export default function App() {
       } catch (err) {
         console.warn('Part-of-speech lookup failed:', err);
       }
+    },
+    [tagWord]
+  );
+
+  // Adds suggested words from a topic (Topics screen): saves each word and
+  // tags it with the topic. Failures are counted and reported once at the end
+  // (see linkWords' comment for why). Parts of speech are looked up
+  // afterwards in the background, one word at a time so a "Додај све" of
+  // twenty words doesn't fire twenty Wiktionary requests at once.
+  // entries: [{ sr, ru }]
+  const addTopicWords = useCallback(
+    async (topicTag, entries) => {
+      const created = [];
+      let failedWords = 0;
+      let failedTags = 0;
+      for (const { sr, ru } of entries) {
+        const word = await addWord(sr, ru, null);
+        if (!word) {
+          failedWords += 1;
+          continue;
+        }
+        created.push(word);
+        if (!(await tagWord(word.id, topicTag))) failedTags += 1;
+      }
+      if (failedWords || failedTags) {
+        const parts = [];
+        if (failedWords) parts.push(`${failedWords} речи није сачувано`);
+        if (failedTags) parts.push(`${failedTags} речи није додато у тему`);
+        setStorageError(`${parts.join(', ')}. Покушајте поново.`);
+      }
+      void (async () => {
+        for (const word of created) await autoTagPartOfSpeech(word);
+      })();
+    },
+    [addWord, tagWord, autoTagPartOfSpeech]
+  );
+
+  // Puts words the person already has into a topic (tags them).
+  const tagWordsWithTopic = useCallback(
+    async (topicTag, wordList) => {
+      let failed = 0;
+      for (const word of wordList) {
+        if (!(await tagWord(word.id, topicTag))) failed += 1;
+      }
+      if (failed) setStorageError(`${failed} речи није додато у тему. Покушајте поново.`);
     },
     [tagWord]
   );
@@ -618,7 +670,29 @@ export default function App() {
           </div>
         ) : (
           <>
-            {tab === 'practice' && <Practice words={words} tags={tags} groups={groups} onAnswer={recordAnswer} />}
+            {tab === 'practice' && (
+              <Practice
+                key={practiceFocus.key}
+                words={words}
+                tags={tags}
+                groups={groups}
+                onAnswer={recordAnswer}
+                initialTagIds={practiceFocus.tagIds}
+              />
+            )}
+            {tab === 'topics' && (
+              <Topics
+                words={words}
+                tags={tags}
+                isNewUser={words.length === 0}
+                onAddWords={addTopicWords}
+                onTagWords={tagWordsWithTopic}
+                onPractice={(tagId) => {
+                  setPracticeFocus((prev) => ({ tagIds: [tagId], key: prev.key + 1 }));
+                  setTab('practice');
+                }}
+              />
+            )}
             {tab === 'words' && (
               <WordsList
                 words={words}
@@ -722,6 +796,7 @@ function Header({ onLogout, onOpenGroups, groupsActive }) {
 function TabBar({ tab, setTab, count }) {
   const tabs = [
     { id: 'practice', label: 'Вежбање' },
+    { id: 'topics', label: 'Теме' },
     { id: 'words', label: `Речи${count ? ` · ${count}` : ''}` },
     { id: 'add', label: 'Додај' },
   ];

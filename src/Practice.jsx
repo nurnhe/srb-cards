@@ -24,10 +24,11 @@ import { IpaText } from './components/IpaText';
 const PRACTICE_TIMER_SECONDS = 30;
 const TIMER_ENABLED_STORAGE_KEY = 'practiceTimerEnabled';
 
-export function Practice({ words, tags, groups, onAnswer }) {
+export function Practice({ words, tags, groups, onAnswer, initialTagIds }) {
   const [direction, setDirection] = useState('sr-ru'); // sr-ru: show SR, ask RU
   const [scope, setScope] = useState('all'); // 'all' | 'mine' | a group id
-  const [tagFilter, setTagFilter] = useState(new Set()); // Set of tag ids; empty = all
+  // Starts narrowed to a topic when opened from a topic's "Вежбај" button.
+  const [tagFilter, setTagFilter] = useState(() => new Set(initialTagIds || [])); // Set of tag ids; empty = all
   const [current, setCurrent] = useState(null);
   const [input, setInput] = useState('');
   const [feedback, setFeedback] = useState(null); // null | 'correct' | 'wrong'
@@ -533,7 +534,11 @@ function TagScopeBar({ tags, words, tagFilter, onChange }) {
   const posTags = tags.filter((t) => posTagIds.has(t.id));
   const customTags = tags.filter((t) => !posTagIds.has(t.id));
   const rankedCustomTags = rankTagsByUsage(customTags.map((t) => t.id), words).map((id) => tagById[id]);
-  const shownCustomTags = expanded ? rankedCustomTags : rankedCustomTags.slice(0, TAG_SCOPE_FILTER_CAP);
+  // A selected tag always stays visible, even past the cap — Practice can
+  // open already narrowed to a topic that isn't among the most-used tags.
+  const shownCustomTags = expanded
+    ? rankedCustomTags
+    : rankedCustomTags.filter((t, i) => i < TAG_SCOPE_FILTER_CAP || tagFilter.has(t.id));
 
   return (
     <div className="mb-4">
@@ -548,9 +553,9 @@ function TagScopeBar({ tags, words, tagFilter, onChange }) {
           {shownCustomTags.map((t) => (
             <TagFilterPill key={t.id} active={tagFilter.has(t.id)} label={t.name} onClick={() => toggle(t.id)} />
           ))}
-          {!expanded && rankedCustomTags.length > TAG_SCOPE_FILTER_CAP && (
+          {!expanded && rankedCustomTags.length > shownCustomTags.length && (
             <ShowMoreTagsButton
-              count={rankedCustomTags.length - TAG_SCOPE_FILTER_CAP}
+              count={rankedCustomTags.length - shownCustomTags.length}
               onClick={() => setExpanded(true)}
             />
           )}
